@@ -134,6 +134,7 @@
         </div>
         <div class="row">
           <button class="rec" id="recBtn">● Aufnahme starten</button>
+          <button id="newRecBtn" class="hidden">＋ Neue Aufnahme</button>
           <button id="markBtn" disabled>⚑ Marker (M)</button>
         </div>
       </div>
@@ -149,7 +150,7 @@
         <option value="nicole">Nicole Ohlemüller</option>
       </select>
       <span class="hint" style="flex:1;min-width:200px">Der Effekt ist auch in der Aufnahme. Dieses Fenster während der Aufnahme bitte im Vordergrund lassen.</span>
-      <button id="shareBtn">🖥️ Bildschirm teilen</button><button id="leaveBtn">⎋ Raum verlassen</button>
+      <button id="shareBtn">🖥️ Bildschirm teilen</button><button id="micBtn">🎤 Mikro neu verbinden</button><button id="leaveBtn">⎋ Raum verlassen</button>
     </div>
     <div class="tiles" id="tiles"></div>
 
@@ -169,6 +170,7 @@
     </div>
   </section>
 </main>
+<button id="soundBtn" class="primary hidden" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:11;font-size:17px;padding:14px 22px">🔊 Ton einschalten</button>
 <div id="countdown"></div>
 <div id="consent" class="hidden">
   <div class="panel" style="max-width:540px">
@@ -430,7 +432,7 @@ async function listDevices(){
   const none=document.createElement('option'); none.value='none'; none.textContent='Keine Kamera (nur Audio)'; $('camSel').appendChild(none);
 }
 async function getStream(){
-  if(S.raw) S.raw.getTracks().forEach(t=>t.stop());
+  if(S.raw) S.raw.getTracks().forEach(t=>{ t.onended=null; t.onmute=null; t.stop(); });
   const hp=$('headphones').checked;
   const cam=$('camSel').value;
   const constraints={
@@ -442,6 +444,7 @@ async function getStream(){
   const vt=S.raw.getVideoTracks()[0];
   S.stream = (vt && !MOBILE) ? new MediaStream([...S.raw.getAudioTracks(), videoTrackFor(vt)]) : S.raw;   // am Handy Kamera direkt (stabiler)
   $('previewVid').srcObject=S.stream;
+  watchMic();
   ac ||= new AudioContext();
   selfAnalyser=meterFor(S.stream,$('selfMeter'));
   // Laufende Calls mit neuen Spuren versorgen
@@ -481,7 +484,7 @@ $('joinBtn').onclick=async()=>{
 function startPeer(){
   S.peer=new Peer(myId,{config:{iceServers:ICE}});
   S.peer.on('open',()=>{ log('Mit Signalserver verbunden.'); findRoom(); });
-  S.peer.on('error',e=>{ log('Verbindungsfehler: '+e.type); });
+  S.peer.on('error',e=>{ log('Verbindungsfehler: '+e.type); if(e.type==='peer-unavailable' && String(e.message||'').includes(ANCHOR)){ const c=rv; rv=null; try{ c&&c.close(); }catch(_){} scheduleReelect(); } });
   S.peer.on('connection',c=>setupConn(c));
   S.peer.on('call',call=>{ if(call.metadata?.type==='screen'){ call.answer(); call.on('stream',st=>addTile('screen-'+call.peer,'🖥️ '+(call.metadata.name||S.names[call.peer]||'Bildschirm'),st,false)); call.on('close',()=>removeTile('screen-'+call.peer)); return; } call.answer(S.stream); setupCall(call); });
 }
@@ -503,6 +506,7 @@ function findRoom(){ if(S.left) return; claimAnchor(connectRendezvous); }
 function connectRendezvous(){ if(S.left||amAnchor) return;
   let c; try{ c=S.peer.connect(ANCHOR,{reliable:true,metadata:{name:S.names[myId]}}); }catch(e){ return scheduleReelect(); }
   rv=c;
+  setTimeout(()=>{ if(rv===c && !c.open && !S.left && !amAnchor){ rv=null; try{ c.close(); }catch(e){} scheduleReelect(); } },7000);
   c.on('open',()=>{ try{ c.send({t:'join',name:S.names[myId]}); }catch(e){} });
   c.on('data',d=>{
     if(d.t==='full'){ notice('Der Raum ist voll (max. '+MAXROOM+' Personen).'); try{c.close()}catch(e){} return; }
@@ -560,6 +564,7 @@ function addTile(id,name,stream,self){
   div.append(v,n,m); $('tiles').appendChild(div);
   if(ac) try{ meterFor(stream,mi); }catch(e){}
   if(!stream.getVideoTracks().length) v.style.background='#1c2030';
+  if(!self) v.play().catch(()=>$('soundBtn').classList.remove('hidden'));
 }
 function removeTile(id){ document.querySelector(`[data-peer="${id}"]`)?.remove(); }
 
@@ -567,15 +572,16 @@ function removeTile(id){ document.querySelector(`[data-peer="${id}"]`)?.remove()
 $('recBtn').onclick=async()=>{
   if(!S.recording){
     if(Object.keys(S.conns).length===0 && !confirm('Noch kein Gast verbunden. Trotzdem starten?')) return;
-    const d=new Date(); const session=`${d.getFullYear()}-${pad(d.getMonth()+1,2)}-${pad(d.getDate(),2)}_${pad(d.getHours(),2)}${pad(d.getMinutes(),2)}_${ROOM}`;
+    const cont=!!S.session; const d=new Date(); let session=cont?S.session:`${d.getFullYear()}-${pad(d.getMonth()+1,2)}-${pad(d.getDate(),2)}_${pad(d.getHours(),2)}${pad(d.getMinutes(),2)}_${ROOM}`;
+    if(!cont){ const base=session; let k=2; while((S.usedSessions||[]).includes(session)) session=base+'-'+(k++); }
     if(S.kind==='meeting'){
-      const t0=Date.now(); S.consents={};
+      const t0=cont?S.t0:Date.now(); S.consents={};
       broadcast({t:'consent-req',session,t0});
       $('consentList').classList.remove('hidden'); renderConsents();
       showConsent(session,t0);        // Host stimmt für sich selbst zu
       return;
     }
-    await countdown(); const t0=Date.now();
+    await countdown(); const t0=cont?S.t0:Date.now();
     broadcast({t:'rec-start',session,t0}); startRec(session,t0,false);
   } else {
     if(!confirm('Aufnahme beenden?')) return;
@@ -585,7 +591,10 @@ $('recBtn').onclick=async()=>{
 async function countdown(){ const el=$('countdown'); el.style.display='flex'; for(const n of [3,2,1]){ el.textContent=n; await new Promise(r=>setTimeout(r,800)); } el.style.display='none'; }
 function startRec(session,t0,withCountdown){
   if(S.recording) return;
-  S.recording=true; S.session=session; S.t0=t0; S.markers=[];
+  const cont=S.session===session;
+  S.usedSessions ||= []; if(!S.usedSessions.includes(session)) S.usedSessions.push(session);
+  S.recording=true; S.session=session; S.t0=t0; if(!cont){ S.markers=[]; S.idx={}; S.seg=0; } S.trackHist=[]; S.seg=(S.seg||0)+1; S.idx ||= {};
+  $('newRecBtn').classList.add('hidden');
   const aMime=pickMime(['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']);
   const aExt=aMime.includes('mp4')?'m4a':aMime.includes('ogg')?'ogg':'webm';
   const audioOnly=new MediaStream(S.stream.getAudioTracks());
@@ -594,7 +603,7 @@ function startRec(session,t0,withCountdown){
     const vMime=pickMime(['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']);
     S.tracks.push(new Track('video',S.stream,{mimeType:vMime,videoBitsPerSecond:VIDEO_BPS,audioBitsPerSecond:128000},vMime.includes('mp4')?'mp4':'webm'));
   }
-  S.tracks.forEach(t=>t.start());
+  S.tracks.forEach(t=>{ t.idx=S.idx[t.kind]||0; t.start(); });
   $('recBtn').textContent='■ Aufnahme beenden'; $('markBtn').disabled=false;
   $('recBadge').textContent='AUFNAHME'; $('recBadge').classList.add('live');
   navigator.wakeLock?.request('screen').then(w=>S.wake=w).catch(()=>{});
@@ -604,14 +613,16 @@ function startRec(session,t0,withCountdown){
 async function stopRec(){
   if(!S.recording) return; S.recording=false;
   await Promise.all(S.tracks.map(t=>t.stop()));
+  S.idx ||= {}; S.tracks.forEach(t=>{ S.idx[t.kind]=t.idx; });
   clearInterval(S.timer); S.wake?.release?.();
-  $('recBtn').textContent='● Neue Aufnahme starten'; $('markBtn').disabled=true;
+  $('recBtn').textContent=(S.kind==='meeting')?'● Aufzeichnung fortsetzen':'● Aufnahme fortsetzen'; $('markBtn').disabled=true; if(isHost) $('newRecBtn').classList.remove('hidden');
   $('recBadge').textContent='beendet – lädt hoch'; $('recBadge').classList.remove('live');
-  const meta={ session:S.session, who:S.who, name:S.names[myId], host:isHost, t0:S.t0, ua:navigator.userAgent, headphones:$('headphones').checked,
-    tracks:S.tracks.map(t=>({kind:t.kind,mime:t.rec.mimeType,startAt:t.startAt,firstDataAt:t.firstAt,offsetMs:t.startAt-S.t0,parts:t.idx})),
+  const meta={ session:S.session, segment:S.seg, who:S.who, name:S.names[myId], host:isHost, t0:S.t0, ua:navigator.userAgent, headphones:$('headphones').checked,
+    tracks:[...(S.trackHist||[]),...S.tracks].map(t=>({kind:t.kind,mime:t.rec.mimeType,startAt:t.startAt,firstDataAt:t.firstAt,offsetMs:t.startAt-S.t0,parts:t.idx})),
     markers:isHost?S.markers:undefined, participants:isHost?S.names:undefined };
   const blob=new Blob([JSON.stringify(meta,null,2)],{type:'application/json'});
-  const item={name:`${S.session}__${S.who}__meta.json`,blob,uploaded:false,session:S.session}; DB.put(item).catch(()=>{}); Up.add(item);
+  S.trackHist=[];
+  const item={name:`${S.session}__${S.who}__meta${S.seg>1?'_'+S.seg:''}.json`,blob,uploaded:false,session:S.session}; DB.put(item).catch(()=>{}); Up.add(item);
   log('Aufnahme beendet. Restliche Teile werden hochgeladen …');
 }
 
@@ -729,6 +740,42 @@ $('backupBtn').onclick=async()=>{
   const groups={}; list.sort((a,b)=>a.name.localeCompare(b.name)).forEach(x=>{ const k=x.name.replace(/__\d{4}\.(\w+)$/,'.$1'); (groups[k] ||= []).push(x.blob); });
   for(const [name,blobs] of Object.entries(groups)){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(blobs,{type:blobs[0].type})); a.download=name; a.click(); await new Promise(r=>setTimeout(r,600)); }
 };
+
+/* ================= Sicherungen fürs iPhone: Mikro neu verbinden, Ton freischalten, Aufnahme fortsetzen ================= */
+let reviving=false, quietSince=0, quietWarned=false;
+function micDead(){ const a=S.raw&&S.raw.getAudioTracks()[0]; return !a||a.readyState==='ended'||a.muted; }
+function watchMic(){ const a=S.raw&&S.raw.getAudioTracks()[0]; if(!a) return;
+  a.onended=()=>reviveMic('Mikrofon wurde beendet');
+  a.onmute=()=>setTimeout(()=>{ if(a.muted && document.visibilityState==='visible') reviveMic('Mikrofon war stumm'); },1500); }
+function makeTracks(){
+  const aMime=pickMime(['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']);
+  const aExt=aMime.includes('mp4')?'m4a':aMime.includes('ogg')?'ogg':'webm';
+  const out=[new Track('audio',new MediaStream(S.stream.getAudioTracks()),{mimeType:aMime,audioBitsPerSecond:AUDIO_BPS},aExt)];
+  if(S.stream.getVideoTracks().length){ const vMime=pickMime(['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']);
+    out.push(new Track('video',S.stream,{mimeType:vMime,videoBitsPerSecond:VIDEO_BPS,audioBitsPerSecond:128000},vMime.includes('mp4')?'mp4':'webm')); }
+  return out; }
+async function restartRecorders(){ const old=S.tracks; await Promise.all(old.map(t=>t.stop()));
+  S.idx ||= {}; old.forEach(t=>{ S.idx[t.kind]=t.idx; }); S.trackHist=(S.trackHist||[]).concat(old);
+  S.tracks=makeTracks(); S.tracks.forEach(t=>{ t.idx=S.idx[t.kind]||0; t.start(); }); log('Aufnahme läuft mit neu verbundenem Mikrofon weiter.'); }
+async function reviveMic(why){ if(reviving||S.left) return; reviving=true; log('Mikrofon wird neu verbunden ('+why+') …');
+  try{ await getStream(); if(S.recording) await restartRecorders(); ac?.resume?.(); quietSince=0; quietWarned=false; notice(''); log('Mikrofon wieder verbunden.'); }
+  catch(e){ notice('Dein Mikrofon ist gerade nicht erreichbar ('+e.name+'). Bitte die Seite neu laden und den Zugriff erlauben.'); }
+  reviving=false; }
+function playAll(){ document.querySelectorAll('#tiles video').forEach(v=>{ if(!v.muted) v.play().catch(()=>$('soundBtn').classList.remove('hidden')); }); }
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='visible') return;
+  ac?.resume?.(); playAll();
+  setTimeout(()=>{ if(S.raw && micDead()) reviveMic('nach App-Wechsel'); },800); });
+$('soundBtn').onclick=()=>{ ac?.resume?.(); document.querySelectorAll('#tiles video').forEach(v=>{ if(!v.muted) v.play().catch(()=>{}); }); $('soundBtn').classList.add('hidden'); };
+$('micBtn').onclick=()=>reviveMic('von Hand');
+$('newRecBtn').onclick=()=>{ if(S.recording) return; S.session=''; S.markers=[]; $('markers').innerHTML=''; $('newRecBtn').classList.add('hidden'); $('recBtn').click(); };
+// Wächter: kommt vom eigenen Mikro gar nichts an?
+setInterval(()=>{ if(!selfAnalyser||S.left||!ac||ac.state!=='running'||$('studio').classList.contains('hidden')) return;
+  const b=new Float32Array(selfAnalyser.fftSize); selfAnalyser.getFloatTimeDomainData(b); let p=0; for(const v of b) p=Math.max(p,Math.abs(v));
+  if(p>0.002){ quietSince=0; if(quietWarned){ quietWarned=false; notice(''); } return; }
+  if(!quietSince){ quietSince=Date.now(); return; }
+  if(Date.now()-quietSince>10000 && !quietWarned){ quietWarned=true;
+    if(micDead() && !S.recording) reviveMic('kein Ton vom Mikrofon');
+    else notice('Von deinem Mikrofon kommt gerade kein Ton an. Ist es stummgeschaltet? Sonst tippe auf „🎤 Mikro neu verbinden“.'); } },2000);
 </script>
 </body>
 </html>
