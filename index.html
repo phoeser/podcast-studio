@@ -6,6 +6,13 @@
 <title>Podcast-Studio</title>
 <meta name="robots" content="noindex">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎙️</text></svg>">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Studio">
+<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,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">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
   :root{--bg:#0f1115;--panel:#181b22;--line:#2a2f3a;--text:#eef1f6;--muted:#9aa3b2;--acc:#2ec4a0;--rec:#e5484d;--warn:#f5a524}
@@ -57,6 +64,7 @@
   <h1>🎙️ Podcast-Studio</h1>
   <span class="sub" id="roleLabel"></span>
   <span style="flex:1"></span>
+  <button id="installBtn" class="hidden" style="padding:6px 12px;font-size:14px">⬇ Als App installieren</button>
   <span class="badge" id="recBadge">bereit</span>
   <span id="timer">00:00:00</span>
 </header>
@@ -199,7 +207,7 @@ else { try{ ROOM = localStorage.getItem('ps-active-room')||''; }catch(e){} if(!R
 let myId = `bkps-${ROOM}-${Math.random().toString(36).slice(2,7)}`;
 const ANCHOR = `bkps-${ROOM}-anchor`;   // fester Treffpunkt pro Raum – wer ihn hält, ist der aktuelle Anker
 const MAXROOM = 4;
-const slug = s => (s||'gast').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'gast';
+const slug = s => (s||'gast').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'gast';
 const pad = (n,l=4)=>String(n).padStart(l,'0');
 const fmtT = ms => { const s=Math.floor(ms/1000); return `${pad(Math.floor(s/3600),2)}:${pad(Math.floor(s/60)%60,2)}:${pad(s%60,2)}`; };
 const fmtMB = b => (b/1048576).toFixed(1)+' MB';
@@ -715,6 +723,23 @@ $('backupBtn').onclick=async()=>{
   const groups={}; list.sort((a,b)=>a.name.localeCompare(b.name)).forEach(x=>{ const k=x.name.replace(/__\d{4}\.(\w+)$/,'.$1'); (groups[k] ||= []).push(x.blob); });
   for(const [name,blobs] of Object.entries(groups)){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(blobs,{type:blobs[0].type})); a.download=name; a.click(); await new Promise(r=>setTimeout(r,600)); }
 };
+
+// ---- Als App installieren (PC: Chrome/Edge, iPhone: Safari) ----
+(function(){
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone===true;
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(standalone) return;
+  const btn=document.getElementById('installBtn'); if(!btn) return;
+  let deferred=null;
+  window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferred=e; btn.classList.remove('hidden'); });
+  window.addEventListener('appinstalled',()=>btn.classList.add('hidden'));
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  if(ios){ btn.classList.remove('hidden'); }
+  btn.addEventListener('click',async()=>{
+    if(deferred){ deferred.prompt(); try{ await deferred.userChoice; }catch(e){} deferred=null; btn.classList.add('hidden'); return; }
+    if(ios){ alert('So kommt das Studio auf deinen Home-Bildschirm:\n\n1. Unten auf das Teilen-Symbol tippen (Quadrat mit Pfeil nach oben)\n2. „Zum Home-Bildschirm“ wählen\n3. Oben rechts auf „Hinzufügen“ tippen'); }
+  });
+})();
 </script>
 </body>
 </html>
