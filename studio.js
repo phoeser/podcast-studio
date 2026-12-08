@@ -1,10 +1,11 @@
 /* Podcast- & Meeting-Studio – gemeinsamer Kern für index.html und nicole.html (Konfiguration über window.STUDIO_CFG) */
 /* ================= Konfiguration ================= */
 const UPLOAD_URL = 'https://hook.eu2.make.com/kvwsz19q0p0iqdtlbna0xo5vq6g30lqp';
-const CFG = Object.assign({ brand:'bk', forceMeeting:false, meetingUpload:'https://hook.eu2.make.com/yjdg65c5cy574iaohc4oxtxkgjgp53uv', room:'Studio', art:'das', hostWord:'Host' }, window.STUDIO_CFG||{});
+const CFG = Object.assign({ brand:'bk', forceMeeting:false, meetingUpload:'https://hook.eu2.make.com/yjdg65c5cy574iaohc4oxtxkgjgp53uv', summaryUrl:'https://hook.eu2.make.com/jt4yqrbj6sb9z8cr9xbnk24euogryb5i', room:'Studio', art:'das', hostWord:'Host' }, window.STUDIO_CFG||{});
 const MEETING_UPLOAD_URL = CFG.meetingUpload;
 const uploadUrl = () => (typeof S!=='undefined' && S && S.kind==='meeting') ? MEETING_UPLOAD_URL : UPLOAD_URL;
 const CHUNK_MAX = 3.3 * 1024 * 1024;      // Make-Webhook-Limit 5 MB inkl. Overhead
+const MIX_ROT_SEC = 300;                  // Live-Mix: alle 5 Min. eine eigenständige Datei
 const AUDIO_CHUNK_SEC = 60;               // Audio spätestens jede Minute hochladen
 const VIDEO_BPS = 2_000_000;              // 720p, ca. 0,9 GB pro Stunde
 const AUDIO_BPS = 192_000;
@@ -98,16 +99,25 @@ function pickMime(list){ return list.find(m=>window.MediaRecorder && MediaRecord
 class Track {
   constructor(kind, stream, opts, ext, upload=true){
     this.upload=upload; this.kind=kind; this.ext=ext; this.idx=0; this.parts=[]; this.size=0; this.firstAt=null; this.lastFlush=Date.now();
-    this.rec=new MediaRecorder(stream, opts);
-    this.rec.ondataavailable=e=>{ if(!e.data||!e.data.size) return; if(this.firstAt===null) this.firstAt=Date.now();
-      this.parts.push(e.data); this.size+=e.data.size;
-      const tooOld = (kind==='audio'||kind==='mix') && Date.now()-this.lastFlush > AUDIO_CHUNK_SEC*1000;
-      if(this.size>=CHUNK_MAX*0.85 || tooOld) this.flush(); };
-    this.stopped=new Promise(r=>this.rec.onstop=()=>{ this.flush(); r(); });
+    this.stream=stream; this.opts=opts; this.rotating=(kind==='mix'); this.pending=[]; this.stopping=false;
+    this.rec=this.mk();
   }
-  start(){ this.startAt=Date.now(); this.rec.start(1000); }
-  stop(){ if(this.rec.state!=='inactive') this.rec.stop(); return this.stopped; }
-  flush(){ if(!this.parts.length) return; const blob=new Blob(this.parts,{type:this.rec.mimeType}); this.parts=[]; this.size=0; this.lastFlush=Date.now();
+  // Mix: pro Teil ein eigener Recorder → jede Datei ist für sich abspielbar (eigener WebM-Kopf)
+  mk(){ const r=new MediaRecorder(this.stream, this.opts); const buf={parts:[],size:0}; if(this.rotating){ this.parts=buf.parts; this.size=0; }
+    r.ondataavailable=e=>{ if(!e.data||!e.data.size) return; if(this.firstAt===null) this.firstAt=Date.now();
+      if(this.rotating){ buf.parts.push(e.data); buf.size+=e.data.size; this.size=buf.size;
+        if(!this.stopping && r===this.rec && (buf.size>=CHUNK_MAX*0.85 || Date.now()-this.lastFlush > MIX_ROT_SEC*1000)) this.rotate();
+        return; }
+      this.parts.push(e.data); this.size+=e.data.size;
+      const tooOld = this.kind==='audio' && Date.now()-this.lastFlush > AUDIO_CHUNK_SEC*1000;
+      if(this.size>=CHUNK_MAX*0.85 || tooOld) this.flush(); };
+    r.done=new Promise(res=>r.onstop=()=>{ if(this.rotating) this.emit(buf.parts,r.mimeType); else this.flush(); res(); });
+    return r; }
+  rotate(){ const old=this.rec; this.lastFlush=Date.now(); this.rec=this.mk(); try{ this.rec.start(1000); }catch(e){} this.pending.push(old.done); try{ old.stop(); }catch(e){} }
+  start(){ this.startAt=Date.now(); this.lastFlush=Date.now(); this.rec.start(1000); }
+  stop(){ this.stopping=true; if(this.rec.state!=='inactive') this.rec.stop(); return Promise.all([...this.pending, this.rec.done]); }
+  flush(){ if(!this.parts.length) return; const parts=this.parts; this.parts=[]; this.size=0; this.lastFlush=Date.now(); this.emit(parts,this.rec.mimeType); }
+  emit(parts,type){ if(!parts.length) return; const blob=new Blob(parts,{type});
     const name=`${S.session}__${S.who}__${this.kind}__${pad(++this.idx)}.${this.ext}`;
     const item={name,blob,uploaded:!this.upload,session:S.session,fid:S.fid||''}; DB.put(item).catch(()=>{}); if(this.upload) Up.add(item); }
 }
@@ -117,12 +127,28 @@ const S = { raw:null, stream:null, kind:'podcast', consents:{}, peer:null, conns
 if(params.get('m')==='meeting' || CFG.forceMeeting) S.kind='meeting';
 S.plog=[]; S.fid='';
 function plog(t){ const d=new Date(); S.plog.push(d.toLocaleDateString('de-DE')+' '+d.toLocaleTimeString('de-DE')+'  '+t); }
-function saveSess(){ try{ localStorage.setItem('ps-sess-'+ROOM, JSON.stringify({session:S.session,t0:S.t0,fid:S.fid,idx:S.idx,seg:S.seg,used:S.usedSessions,plog:S.plog.slice(-300),ts:Date.now()})); }catch(e){} }
-function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<12*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
+function saveSess(){ try{ localStorage.setItem('ps-sess-'+ROOM, JSON.stringify({session:S.session,t0:S.t0,fid:S.fid,idx:S.idx,seg:S.seg,sumSeg:S.sumSeg||0,used:S.usedSessions,plog:S.plog.slice(-300),ts:Date.now()})); }catch(e){} }
+function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<12*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,sumSeg:o.sumSeg||0,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
 loadSess();
-function showSess(){ const el=$('sessInfo'); if(!el) return; if(!S.session){ el.textContent=''; return; }
+function showSess(){ showSumBtn(); const el=$('sessInfo'); if(!el) return; if(!S.session){ el.textContent=''; return; }
   el.innerHTML='Aufnahme: <b>'+S.session.replace(/_/g,' ')+'</b>'+(isHost&&S.fid?' · <a href="https://drive.google.com/drive/folders/'+S.fid+'" target="_blank" rel="noopener">Ordner in Drive</a>':''); }
 if(S.kind==='meeting'){ const _ms=document.getElementById('modeSel'); if(_ms) _ms.value='meeting'; applyKind(); }
+
+/* ================= Meeting-Zusammenfassung (Gemini → Google Doc + Mail) ================= */
+function sumOn(){ return isHost && S.kind==='meeting' && !!CFG.summaryUrl; }
+function showSumBtn(){ const b=$('sumBtn'); if(!b) return; const show=sumOn() && !!S.session && !!S.fid && !S.recording && (S.seg||0)>0;
+  b.classList.toggle('hidden',!show); if(show && !S.sumBusy){ b.disabled=false; b.textContent=(S.sumSeg===S.seg)?'📝 Zusammenfassung neu erstellen':'📝 Zusammenfassung erstellen'; } }
+async function requestSummary(auto){
+  if(!sumOn() || !S.fid || S.sumBusy) return false; if(auto && S.sumSeg===S.seg) return false;
+  S.sumBusy=true; const b=$('sumBtn'); if(b){ b.disabled=true; b.textContent='📝 wartet auf den Upload …'; }
+  while(Up.queue.length || Up.busy) await new Promise(r=>setTimeout(r,1000));
+  let ok=false; for(let i=0;i<3 && !ok;i++){ try{ const fd=new FormData(); fd.append('fid',S.fid); fd.append('names',Object.values(S.names).join(', '));
+      const r=await fetch(CFG.summaryUrl,{method:'POST',body:fd}); ok=r.ok; }catch(e){} if(!ok) await new Promise(r=>setTimeout(r,3000)); }
+  S.sumBusy=false;
+  if(ok){ S.sumSeg=S.seg; plog('Zusammenfassung angefordert'); saveSess(); if(b){ b.disabled=true; b.textContent='✓ Zusammenfassung kommt in 2–5 Min. per Mail'; setTimeout(showSumBtn,60000); } log('Zusammenfassung angefordert – sie kommt als Google Doc in den Ordner und per Mail.'); }
+  else if(b){ b.disabled=false; b.textContent='📝 Zusammenfassung erneut anfordern'; }
+  return ok; }
+{ const _sb=document.getElementById('sumBtn'); if(_sb) _sb.onclick=()=>requestSummary(false); }
 
 /* ================= Hintergrund (Freistellung im Browser) ================= */
 const BG = { mode:'none', seg:null, loading:null, track:null, busy:false, bkCache:null,
@@ -458,7 +484,7 @@ function startRec(session,t0,withCountdown,fid){
   const aMime=pickMime(['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']);
   const aExt=aMime.includes('mp4')?'m4a':aMime.includes('ogg')?'ogg':'webm';
   const audioOnly=new MediaStream(S.stream.getAudioTracks());
-  S.tracks=[new Track('audio',audioOnly,{mimeType:aMime,audioBitsPerSecond:AUDIO_BPS},aExt), new Track('mix',mixDest().stream,{mimeType:aMime,audioBitsPerSecond:96000},aExt,isHost)];
+  S.tracks=[new Track('audio',audioOnly,{mimeType:aMime,audioBitsPerSecond:AUDIO_BPS},aExt), new Track('mix',mixDest().stream,{mimeType:aMime,audioBitsPerSecond:64000},aExt,isHost)];
   if(S.stream.getVideoTracks().length){
     const vMime=pickMime(['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']);
     S.tracks.push(new Track('video',S.stream,{mimeType:vMime,videoBitsPerSecond:VIDEO_BPS,audioBitsPerSecond:128000},vMime.includes('mp4')?'mp4':'webm'));
@@ -574,7 +600,8 @@ $('leaveBtn').onclick=async()=>{
   const done=()=>Up.queue.length===0 && !Up.busy;
   while(!done()){ $('leftMsg').textContent=`Deine Aufnahme wird noch hochgeladen (${Up.queue.length} Teile offen) – bitte dieses Fenster offen lassen.`; await new Promise(r=>setTimeout(r,1000)); }
   sendStatus();                                                   // Host sieht: Warteschlange 0
-  $('leftMsg').textContent='✓ Alles hochgeladen. Du kannst dieses Fenster jetzt schließen.'; $('leftMsg').className='ok';
+  let sumTxt=''; if(sumOn() && S.fid && (S.seg||0)>0){ const sent = S.sumSeg===S.seg || await requestSummary(true); sumTxt = sent ? ' Die Zusammenfassung mit Aufgaben kommt in 2–5 Minuten per Mail und liegt dann als Google Doc im Ordner.' : ' Die Zusammenfassung konnte nicht angefordert werden – beim Wieder-Betreten auf „📝 Zusammenfassung erstellen“ tippen.'; }
+  $('leftMsg').textContent='✓ Alles hochgeladen.'+sumTxt+' Du kannst dieses Fenster jetzt schließen.'; $('leftMsg').className='ok';
   setTimeout(()=>{ try{ S.peer?.destroy(); }catch(e){} },1500);
 };
 $('rejoinBtn').onclick=()=>location.reload();
@@ -604,7 +631,7 @@ window.addEventListener('beforeunload',e=>{ if(S.recording||Up.queue.length){ e.
 $('backupBtn').onclick=async()=>{
   const list=(await DB.all()).filter(x=>x.session===S.session||!S.session);
   if(!list.length){ alert('Keine lokalen Daten vorhanden.'); return; }
-  const groups={}; list.sort((a,b)=>a.name.localeCompare(b.name)).forEach(x=>{ const k=x.name.replace(/__\d{4}\.(\w+)$/,'.$1'); (groups[k] ||= []).push(x.blob); });
+  const groups={}; list.sort((a,b)=>a.name.localeCompare(b.name)).forEach(x=>{ const k=x.name.includes('__mix__')?x.name:x.name.replace(/__\d{4}\.(\w+)$/,'.$1'); (groups[k] ||= []).push(x.blob); });
   for(const [name,blobs] of Object.entries(groups)){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(blobs,{type:blobs[0].type})); a.download=name; a.click(); await new Promise(r=>setTimeout(r,600)); }
 };
 
@@ -617,7 +644,7 @@ function watchMic(){ const a=S.raw&&S.raw.getAudioTracks()[0]; if(!a) return;
 function makeTracks(){
   const aMime=pickMime(['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']);
   const aExt=aMime.includes('mp4')?'m4a':aMime.includes('ogg')?'ogg':'webm';
-  const out=[new Track('audio',new MediaStream(S.stream.getAudioTracks()),{mimeType:aMime,audioBitsPerSecond:AUDIO_BPS},aExt), new Track('mix',mixDest().stream,{mimeType:aMime,audioBitsPerSecond:96000},aExt,isHost)];
+  const out=[new Track('audio',new MediaStream(S.stream.getAudioTracks()),{mimeType:aMime,audioBitsPerSecond:AUDIO_BPS},aExt), new Track('mix',mixDest().stream,{mimeType:aMime,audioBitsPerSecond:64000},aExt,isHost)];
   if(S.stream.getVideoTracks().length){ const vMime=pickMime(['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']);
     out.push(new Track('video',S.stream,{mimeType:vMime,videoBitsPerSecond:VIDEO_BPS,audioBitsPerSecond:128000},vMime.includes('mp4')?'mp4':'webm')); }
   return out; }
