@@ -208,12 +208,14 @@ async function loadIce(){ if(!ICE_URL) return; try{ const r=await fetch(ICE_URL,
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const room = params.get('r');
-const isHost = !room;
+function ownRoom(r){ try{ const a=JSON.parse(localStorage.getItem('ps-own-rooms')||'[]'); if(!a.includes(r)){ a.push(r); localStorage.setItem('ps-own-rooms',JSON.stringify(a.slice(-30))); } }catch(e){} }
+let OWN=[]; try{ OWN=JSON.parse(localStorage.getItem('ps-own-rooms')||'[]'); }catch(e){}
+const isHost = !room || OWN.includes(room);   // eigener Link bleibt Gastgeber-Link
 let ROOM;
 if(room){ ROOM = room; }
-else { try{ ROOM = localStorage.getItem('ps-active-room')||''; }catch(e){} if(!ROOM){ ROOM = Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} } }
+else { try{ ROOM = localStorage.getItem('ps-active-room')||''; }catch(e){} if(!ROOM){ ROOM = Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} } ownRoom(ROOM); }
 let myId = `bkps-${ROOM}-${Math.random().toString(36).slice(2,7)}`;
-const ANCHOR = `bkps-${ROOM}-anchor`;   // fester Treffpunkt pro Raum – wer ihn hält, ist der aktuelle Anker
+let ANCHOR = `bkps-${ROOM}-anchor`;   // fester Treffpunkt pro Raum – wer ihn hält, ist der aktuelle Anker
 const MAXROOM = 4;
 const slug = s => (s||'gast').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'gast';
 const pad = (n,l=4)=>String(n).padStart(l,'0');
@@ -239,7 +241,7 @@ if(isHost){ $('invitePre').classList.remove('hidden'); refreshInvite();
   $('modeSel').addEventListener('change',refreshInvite);
   $('preCopy').onclick=()=>{ navigator.clipboard.writeText($('preLink').value).then(()=>{ $('preCopy').textContent='Kopiert ✓'; setTimeout(()=>$('preCopy').textContent='Kopieren',1500); }); };
   $('preMail').onclick=mailInvite;
-  $('preNew').onclick=()=>{ ROOM=Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} myId='bkps-'+ROOM+'-host'; $('roleLabel').textContent='Host · '+($('modeSel')?.value==='meeting'?'Meeting ':'Session ')+ROOM; refreshInvite(); };
+  $('preNew').onclick=()=>{ ROOM=Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} myId='bkps-'+ROOM+'-'+Math.random().toString(36).slice(2,7); ANCHOR='bkps-'+ROOM+'-anchor'; ownRoom(ROOM); $('roleLabel').textContent='Host · '+($('modeSel')?.value==='meeting'?'Meeting ':'Session ')+ROOM; refreshInvite(); };
 }
 try{ const n=localStorage.getItem('ps-name'); if(n) $('nameIn').value=n; }catch(e){}
 
