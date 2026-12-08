@@ -64,6 +64,7 @@
   <h1>🎙️ Podcast-Studio</h1>
   <span class="sub" id="roleLabel"></span>
   <span style="flex:1"></span>
+  <a id="recsLink" class="hidden" href="aufnahmen.html" target="_blank" rel="noopener" style="color:var(--acc);text-decoration:none;font-size:14px">📼 Meine Aufnahmen</a>
   <button id="installBtn" class="hidden" style="padding:6px 12px;font-size:14px">⬇ Als App installieren</button>
   <span class="badge" id="recBadge">bereit</span>
   <span id="timer">00:00:00</span>
@@ -180,11 +181,11 @@
   <div class="panel" style="max-width:520px;text-align:center">
     <h2 style="font-size:20px">Du hast das Studio verlassen</h2>
     <p id="leftMsg" class="wait">Deine Aufnahme wird noch hochgeladen – bitte dieses Fenster offen lassen.</p>
-    <div class="row" style="justify-content:center;margin-top:14px"><a id="folderLink" class="hidden" target="_blank" rel="noopener" style="align-self:center;color:var(--acc)">📂 Aufnahme-Ordner in Drive</a><button id="backupBtn2">Lokale Sicherung (alle Stimmen)</button><button class="primary" id="rejoinBtn"></button></div>
+    <div class="row" style="justify-content:center;margin-top:14px"><a id="folderLink" class="hidden" target="_blank" rel="noopener" style="align-self:center;color:var(--acc)">📂 Aufnahme-Ordner in Drive</a><a id="recsLink2" class="hidden" href="aufnahmen.html" style="align-self:center;color:var(--acc)">📼 Meine Aufnahmen</a><button id="backupBtn2">Lokale Sicherung (alle Stimmen)</button><button class="primary" id="rejoinBtn"></button></div>
   </div>
 </div>
 
 <script>window.STUDIO_CFG={brand:'bk'};</script>
-<script src="studio.js?v=20261208b"></script>
+<script src="studio.js?v=20261208c"></script>
 </body>
 </html>

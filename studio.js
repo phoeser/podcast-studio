@@ -149,6 +149,7 @@ async function requestSummary(auto){
   else if(b){ b.disabled=false; b.textContent='📝 Zusammenfassung erneut anfordern'; }
   return ok; }
 { const _sb=document.getElementById('sumBtn'); if(_sb) _sb.onclick=()=>requestSummary(false); }
+if(isHost) ['recsLink','recsLink2'].forEach(i=>document.getElementById(i)?.classList.remove('hidden'));   // nur Gastgeber sieht „Meine Aufnahmen“
 
 /* ================= Hintergrund (Freistellung im Browser) ================= */
 const BG = { mode:'none', seg:null, loading:null, track:null, busy:false, bkCache:null,

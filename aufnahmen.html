@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meine Aufnahmen – Studio</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📼</text></svg>">
+<meta name="theme-color" content="#0f1115">
+<style>
+  :root{--bg:#0f1115;--panel:#181b22;--line:#2a2f3a;--text:#eef1f6;--muted:#9aa3b2;--acc:#2ec4a0;--rec:#e5484d;--warn:#f5a524}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;font-weight:650}
+  header a{color:var(--acc);text-decoration:none;margin-left:auto}
+  main{max-width:900px;margin:0 auto;padding:20px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+  input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0c0e12;color:var(--text);font-size:15px}
+  button,.btn{font:inherit;font-size:14px;padding:8px 13px;border-radius:10px;border:1px solid var(--line);background:#232835;color:var(--text);cursor:pointer;text-decoration:none;display:inline-block}
+  button:hover,.btn:hover{border-color:#3a4150}
+  .primary{background:var(--acc);border-color:var(--acc);color:#04140f;font-weight:650}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .muted{color:var(--muted);font-size:13px}
+  .tag{font-size:12px;padding:2px 8px;border-radius:20px;border:1px solid var(--line);color:var(--muted)}
+  .tag.meeting{color:#8ab4ff;border-color:#34507a}.tag.podcast{color:var(--acc);border-color:#1f6b59}
+  h3{margin:0;font-size:16px}
+  .parts{margin-top:10px;display:none}
+  .parts.open{display:block}
+  iframe{width:100%;height:140px;border:0;border-radius:10px;background:#0c0e12;margin-top:8px}
+  .err{color:var(--rec)}
+  .filters{display:flex;gap:8px;margin:0 0 14px}
+  .filters button.on{border-color:var(--acc);color:var(--acc)}
+</style>
+</head>
+<body>
+<header><h1>📼 Meine Aufnahmen</h1><span class="muted">Podcasts & Meetings aus dem Studio</span><a href="index.html">🎙️ Zum Studio</a></header>
+<main>
+  <div id="login" class="panel">
+    <p style="margin-top:0">Bitte deine PIN eingeben. Sie wird auf diesem Gerät gespeichert.</p>
+    <div class="row"><input id="pin" type="password" inputmode="numeric" placeholder="PIN" style="max-width:200px"><button class="primary" id="go">Anzeigen</button></div>
+    <p id="loginMsg" class="err"></p>
+  </div>
+  <div id="list" style="display:none">
+    <input id="q" placeholder="Suchen: Name, Datum, Teilnehmer …" style="margin-bottom:10px">
+    <div class="filters"><button data-f="" class="on">Alle</button><button data-f="podcast">Podcasts</button><button data-f="meeting">Meetings</button><button id="reload" style="margin-left:auto" title="Aktualisieren">↻</button></div>
+    <div id="items"></div>
+    <p class="muted">Die Links öffnen die Dateien in deinem Google Drive. Andere Personen können sie nur öffnen, wenn du sie freigibst: Ordner öffnen → „Teilen“.</p>
+  </div>
+</main>
+<script>
+const LIST_URL='https://hook.eu2.make.com/4152e5d6pr6pd286gsha6py5he7b6uv3';
+const PARENTS={'11m7nc7yVt1vkSQP46w_sO94bKlJGhT34':'podcast','1ujbaWYwwlF2FPCkOv3wxJN003G3_Iu4N':'meeting'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let SESS=[], filt='';
+function store(k,v){ try{ v==null?localStorage.removeItem(k):localStorage.setItem(k,v); }catch(e){} }
+function load(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+
+async function fetchList(pin){
+  const fd=new FormData(); fd.append('pin',pin);
+  const r=await fetch(LIST_URL,{method:'POST',body:fd}); const t=await r.text();
+  if(!t.startsWith('OK')) throw new Error('pin');
+  const folders={}, groups={};
+  const sessOf=(key,kind,name,created,fid)=> groups[key] ||= {key,kind,name,created,fid,files:[]};
+  for(const line of t.split('\n')){ const p=line.split('|');
+    if(p[0]==='F' && PARENTS[p[4]]){ folders[p[1]]=true; sessOf(p[1],PARENTS[p[4]],p[2],p[3],p[1]); } }
+  for(const line of t.split('\n')){ const p=line.split('|'); if(p[0]!=='D') continue;
+    const [,id,name,parent,mime,size]=p;
+    if(folders[parent]) groups[parent].files.push({id,name,mime,size:+size||0});
+    else if(PARENTS[parent]){ const s=name.split('__')[0]; if(!/^\d{4}-\d{2}-\d{2}_\d{4}/.test(s)) continue;   // ältere Aufnahmen ohne eigenen Ordner
+      sessOf('old-'+s,PARENTS[parent],s,'',null).files.push({id,name,mime,size:+size||0}); } }
+  return Object.values(groups).filter(g=>g.files.length || g.fid).sort((a,b)=>b.name.localeCompare(a.name));
+}
+function parseName(g){
+  const m=g.name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(?:_(Podcast|Meeting)_?(.*))?/);
+  const when=m?`${m[3]}.${m[2]}.${m[1]}, ${m[4]}:${m[5]} Uhr`:g.name;
+  let people=m&&m[7]?m[7].replace(/-\d+$/,'').split('-').filter(Boolean).join(', '):'';
+  if(!people){ const w=new Set(g.files.map(f=>f.name.split('__')[1]).filter(x=>x&&!/^(protokoll|mix)$/.test(x)&&!x.startsWith('Zusammenfassung'))); people=[...w].map(x=>x.replace(/-[a-z0-9]{3}$/,'')).join(', '); }
+  return {when,people};
+}
+const view=id=>'https://drive.google.com/file/d/'+id+'/view';
+const dl=id=>'https://drive.google.com/uc?export=download&id='+id;
+function card(g,i){
+  const {when,people}=parseName(g);
+  const mix=g.files.filter(f=>f.name.includes('__mix__')).sort((a,b)=>a.name.localeCompare(b.name));
+  const aud=g.files.filter(f=>f.name.includes('__audio__'));
+  const vid=g.files.filter(f=>f.name.includes('__video__'));
+  const sum=g.files.find(f=>f.mime==='application/vnd.google-apps.document' && f.name.startsWith('Zusammenfassung'));
+  const prot=g.files.filter(f=>f.name.includes('__protokoll__'));
+  const folder=g.fid?'https://drive.google.com/drive/folders/'+g.fid:'';
+  const play=mix.length?mix:aud;
+  const btns=[];
+  if(play.length) btns.push(`<button onclick="toggle(${i})">▶ Anhören${mix.length?'':' (Einzelspuren)'}</button>`);
+  if(sum) btns.push(`<a class="btn" target="_blank" rel="noopener" href="https://docs.google.com/document/d/${sum.id}">📝 Zusammenfassung</a>`);
+  if(prot.length) btns.push(`<a class="btn" target="_blank" rel="noopener" href="${view(prot[prot.length-1].id)}">📄 Protokoll</a>`);
+  if(folder){ btns.push(`<a class="btn" target="_blank" rel="noopener" href="${folder}">📂 Ordner</a>`); btns.push(`<button onclick="copy('${folder}',this)">🔗 Link kopieren</button>`); }
+  const parts=play.map((f,n)=>{ const lbl=mix.length?(play.length>1?`Gesamtaufnahme – Teil ${n+1}`:'Gesamtaufnahme'):'Spur '+esc(f.name.split('__')[1]);
+    return `<div style="margin-top:10px"><div class="row"><b style="font-size:14px">${lbl}</b><span class="muted">${(f.size/1048576).toFixed(1)} MB</span>
+      <a class="btn" target="_blank" rel="noopener" href="${view(f.id)}">In Drive öffnen</a><a class="btn" href="${dl(f.id)}">⬇ Laden</a></div>
+      <iframe loading="lazy" data-src="https://drive.google.com/file/d/${f.id}/preview" allow="autoplay"></iframe></div>`; }).join('');
+  return `<div class="panel" data-kind="${g.kind}" data-text="${esc((g.name+' '+when+' '+people).toLowerCase())}">
+    <div class="row"><span class="tag ${g.kind}">${g.kind==='meeting'?'Meeting':'Podcast'}</span><h3>${esc(when)}</h3></div>
+    <div class="muted" style="margin:4px 0 10px">${people?'👥 '+esc(people)+' · ':''}${mix.length?(mix.length>1?mix.length+' Teile Gesamtaufnahme':'Gesamtaufnahme'):'nur Einzelspuren'}${vid.length?' · mit Video':''}${sum?' · Zusammenfassung ✓':''}${g.fid?'':' · ältere Aufnahme ohne eigenen Ordner'}</div>
+    <div class="row">${btns.join('')||'<span class="muted">Noch keine Dateien (Upload läuft vielleicht noch).</span>'}</div>
+    <div class="parts" id="p${i}">${parts}</div></div>`;
+}
+function render(){ const q=$('q').value.trim().toLowerCase();
+  const html=SESS.map(card).join(''); $('items').innerHTML=html||'<p class="muted">Noch keine Aufnahmen.</p>';
+  document.querySelectorAll('#items>.panel').forEach(el=>{ el.style.display=((!filt||el.dataset.kind===filt)&&(!q||el.dataset.text.includes(q)))?'':'none'; }); }
+function toggle(i){ const p=$('p'+i); p.classList.toggle('open'); p.querySelectorAll('iframe').forEach(f=>{ if(!f.src) f.src=f.dataset.src; }); }
+async function copy(t,b){ try{ await navigator.clipboard.writeText(t); b.textContent='✓ Kopiert'; }catch(e){ prompt('Link kopieren:',t); } }
+async function show(pin){
+  $('loginMsg').textContent=''; $('go').disabled=true; $('go').textContent='Lädt …';
+  try{ SESS=await fetchList(pin); store('ps-pin',pin); $('login').style.display='none'; $('list').style.display=''; render(); }
+  catch(e){ store('ps-pin',null); $('login').style.display=''; $('list').style.display='none'; $('loginMsg').textContent=e.message==='pin'?'PIN falsch – bitte nochmal.':'Liste konnte nicht geladen werden. Bitte später nochmal.'; }
+  $('go').disabled=false; $('go').textContent='Anzeigen'; }
+$('go').onclick=()=>show($('pin').value.trim());
+$('pin').onkeydown=e=>{ if(e.key==='Enter') $('go').click(); };
+$('q').oninput=render;
+$('reload').onclick=()=>{ $('reload').textContent='…'; show(load('ps-pin')||'').then(()=>$('reload').textContent='↻'); };
+document.querySelectorAll('.filters button[data-f]').forEach(b=>b.onclick=()=>{ filt=b.dataset.f; document.querySelectorAll('.filters button[data-f]').forEach(x=>x.classList.toggle('on',x===b)); render(); });
+const saved=load('ps-pin'); if(saved){ $('pin').value=saved; show(saved); }
+</script>
+</body>
+</html>
