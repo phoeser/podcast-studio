@@ -1,7 +1,7 @@
 /* Podcast- & Meeting-Studio – gemeinsamer Kern für index.html und nicole.html (Konfiguration über window.STUDIO_CFG) */
 /* ================= Konfiguration ================= */
 const UPLOAD_URL = 'https://hook.eu2.make.com/kvwsz19q0p0iqdtlbna0xo5vq6g30lqp';
-const CFG = Object.assign({ brand:'bk', forceMeeting:false, meetingUpload:'https://hook.eu2.make.com/yjdg65c5cy574iaohc4oxtxkgjgp53uv', summaryUrl:'https://hook.eu2.make.com/jt4yqrbj6sb9z8cr9xbnk24euogryb5i', room:'Studio', art:'das', hostWord:'Host' }, window.STUDIO_CFG||{});
+const CFG = Object.assign({ brand:'bk', forceMeeting:false, meetingUpload:'https://hook.eu2.make.com/yjdg65c5cy574iaohc4oxtxkgjgp53uv', summaryUrl:'https://hook.eu2.make.com/jt4yqrbj6sb9z8cr9xbnk24euogryb5i', folgeUrl:'https://hook.eu2.make.com/rq7ugb8tcvj6vhjeu3qcao2yw17d8wai', room:'Studio', art:'das', hostWord:'Host' }, window.STUDIO_CFG||{});
 const MEETING_UPLOAD_URL = CFG.meetingUpload;
 const uploadUrl = () => (typeof S!=='undefined' && S && S.kind==='meeting') ? MEETING_UPLOAD_URL : UPLOAD_URL;
 const CHUNK_MAX = 3.3 * 1024 * 1024;      // Make-Webhook-Limit 5 MB inkl. Overhead
@@ -130,10 +130,10 @@ const S = { raw:null, stream:null, kind:'podcast', consents:{}, peer:null, conns
 if(params.get('m')==='meeting' || CFG.forceMeeting) S.kind='meeting';
 S.plog=[]; S.fid='';
 function plog(t){ const d=new Date(); S.plog.push(d.toLocaleDateString('de-DE')+' '+d.toLocaleTimeString('de-DE')+'  '+t); }
-function saveSess(){ try{ localStorage.setItem('ps-sess-'+ROOM, JSON.stringify({session:S.session,t0:S.t0,fid:S.fid,idx:S.idx,seg:S.seg,sumSeg:S.sumSeg||0,used:S.usedSessions,plog:S.plog.slice(-300),ts:Date.now()})); }catch(e){} }
-function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<12*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,sumSeg:o.sumSeg||0,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
+function saveSess(){ try{ localStorage.setItem('ps-sess-'+ROOM, JSON.stringify({session:S.session,t0:S.t0,fid:S.fid,idx:S.idx,seg:S.seg,sumSeg:S.sumSeg||0,folge:S.folge||null,used:S.usedSessions,plog:S.plog.slice(-300),ts:Date.now()})); }catch(e){} }
+function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<12*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,sumSeg:o.sumSeg||0,folge:o.folge||null,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
 loadSess();
-function showSess(){ showSumBtn(); const el=$('sessInfo'); if(!el) return; if(!S.session){ el.textContent=''; return; }
+function showSess(){ showSumBtn(); showFolge(); const el=$('sessInfo'); if(!el) return; if(!S.session){ el.textContent=''; return; }
   el.innerHTML='Aufnahme: <b>'+S.session.replace(/_/g,' ')+'</b>'+(isHost&&S.fid?' · <a href="https://drive.google.com/drive/folders/'+S.fid+'" target="_blank" rel="noopener">Ordner in Drive</a>':''); }
 if(S.kind==='meeting'){ const _ms=document.getElementById('modeSel'); if(_ms) _ms.value='meeting'; applyKind(); }
 
@@ -153,6 +153,42 @@ async function requestSummary(auto){
   return ok; }
 { const _sb=document.getElementById('sumBtn'); if(_sb) _sb.onclick=()=>requestSummary(false); }
 if(isHost) ['recsLink','recsLink2'].forEach(i=>document.getElementById(i)?.classList.remove('hidden'));   // nur Gastgeber sieht „Meine Aufnahmen“
+
+/* ================= Fertige Folge (GitHub-Rechenschritt: Entrauschen, Pegel, MP3 + Einzelspuren, optional Video) ================= */
+function folgeOn(){ return isHost && !!CFG.folgeUrl && S.kind!=='meeting'; }
+function showFolge(){ const c=$('folgeCard'); if(!c) return; const show=folgeOn() && !!S.session && !!S.fid && !S.recording && (S.seg||0)>0;
+  c.classList.toggle('hidden',!show); if(show && S.folge && S.folge.fid===S.fid) { renderFolgeState(); if(S.folge.dl && !S.folgePoll && !S.folge.done) pollFolge(); } }
+function folgeOpts(){ return { video:document.querySelector('input[name=fkind]:checked')?.value==='1', dl:$('fDl')?.checked!==false, mail:$('fMail')?.checked!==false }; }
+document.querySelectorAll('input[name=fkind]').forEach(r=>r.addEventListener('change',()=>{ $('fkindHint').textContent = folgeOpts().video
+  ? 'MP3 + Einzelspuren – plus ein Video mit allen Kameras nebeneinander (dauert länger, je nach Länge 10–30 Min.).'
+  : 'MP3 für Spotify & Co. – plus jede Stimme als eigene, gesäuberte Spur zum Weiterschneiden.'; }));
+async function requestFolge(o){
+  if(!folgeOn() || !S.fid) return false; const b=$('folgeBtn'); if(b){ b.disabled=true; b.textContent='⏳ wird beauftragt …'; }
+  while(Up.queue.length || Up.busy){ $('folgeStatus').textContent='Warte, bis alle Teile hochgeladen sind …'; await new Promise(r=>setTimeout(r,1000)); }
+  let ok=false; for(let i=0;i<3 && !ok;i++){ try{ const fd=new FormData(); fd.append('fid',S.fid); fd.append('video',o.video?'1':'0'); fd.append('mail',o.mail?'1':'0');
+      const r=await fetch(CFG.folgeUrl,{method:'POST',body:fd}); const j=await r.json().catch(()=>({})); ok=r.ok && (j.status==204||j.ok); }catch(e){} if(!ok) await new Promise(r=>setTimeout(r,3000)); }
+  if(b){ b.disabled=false; b.textContent='Folge erstellen'; }
+  if(!ok){ $('folgeStatus').textContent='Der Auftrag ging nicht raus – bitte gleich nochmal tippen.'; return false; }
+  S.folge={fid:S.fid,seg:S.seg,at:Date.now(),video:o.video,dl:o.dl,mail:o.mail,done:false,files:[]}; plog('Folge beauftragt ('+(o.video?'Ton + Video':'nur Ton')+(o.mail?', per Mail':'')+')'); saveSess();
+  renderFolgeState(); if(o.dl) pollFolge(); return true; }
+function renderFolgeState(){ const f=S.folge; if(!f) return; const st=$('folgeStatus'), box=$('folgeFiles'); const fb=$('folgeBtn'); if(fb && !fb.disabled) fb.textContent=f.done?'Weitere Version erstellen':'Nochmal mit dieser Auswahl';
+  if(!f.done){ st.innerHTML='⏳ <b>Deine Folge wird gebaut</b> – meist 2–5 Minuten'+(f.video?', mit Video länger':'')+'. '+(f.mail?'Sie kommt auch per Mail. ':'')+(f.dl?'Die Download-Knöpfe erscheinen hier.':'Du kannst das Fenster schließen.'); box.innerHTML=''; return; }
+  st.innerHTML='✅ <b>Fertig!</b> Die Dateien liegen auch im Aufnahme-Ordner in Drive.';
+  const lab=n=>/__FOLGE_video/.test(n)?'🎬 Video':/__FOLGE\.mp3$/.test(n)?'🎧 Folge (MP3)':/__SPUR_(.+)\.flac$/.test(n)?'✂️ Spur '+n.match(/__SPUR_(.+)\.flac$/)[1]:n;
+  box.innerHTML=f.files.map(x=>`<a class="dl" target="_blank" rel="noopener" href="https://drive.google.com/uc?export=download&id=${x.id}">⬇ ${lab(x.name)}</a>`).join('')
+    +(f.files.find(x=>/__FOLGE\.mp3$/.test(x.name))?`<a class="dl" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${f.files.find(x=>/__FOLGE\.mp3$/.test(x.name)).id}/view">▶ Anhören</a>`:''); }
+async function pollFolge(){ if(S.folgePoll) return; S.folgePoll=true; const f=S.folge; const until=f.at+(f.video?120:45)*60e3;
+  while(S.folge===f && !f.done && Date.now()<until){
+    await new Promise(r=>setTimeout(r,20000));
+    try{ const fd=new FormData(); fd.append('fid',f.fid); fd.append('action','status'); const t=await (await fetch(CFG.folgeUrl,{method:'POST',body:fd})).text();
+      const [ok,ids,names,times]=t.split('\n'); if(ok!=='OK' || !ids) continue;
+      const I=ids.split(','), N=names.split(','), T=(times||'').split(',');
+      const fresh=I.map((id,k)=>({id,name:N[k],t:Date.parse(T[k])||0})).filter(x=>x.t>f.at-60e3);
+      const hasMp3=fresh.some(x=>/__FOLGE\.mp3$/.test(x.name)), hasVid=fresh.some(x=>/__FOLGE_video\.mp4$/.test(x.name));
+      if(hasMp3 && (!f.video || hasVid)){ await new Promise(r=>setTimeout(r,15000)); f.files=fresh; f.done=true; saveSess(); }
+    }catch(e){} }
+  S.folgePoll=false; if(S.folge===f){ if(!f.done) $('folgeStatus').textContent='Das dauert ungewöhnlich lange. Schau später in „📼 Meine Aufnahmen“ oder in dein Postfach.'; else renderFolgeState(); } }
+{ const _fb=document.getElementById('folgeBtn'); if(_fb) _fb.onclick=()=>requestFolge(folgeOpts()); }
 
 /* ================= Hintergrund (Freistellung im Browser) ================= */
 const BG = { mode:'none', seg:null, loading:null, track:null, busy:false, bkCache:null,
@@ -315,7 +351,7 @@ async function getStream(){
   const hp=$('headphones').checked;
   const cam=$('camSel').value;
   const constraints={
-    audio:{ deviceId:$('micSel').value?{exact:$('micSel').value}:undefined, echoCancellation:(S.kind==='meeting')?true:!hp, noiseSuppression:(S.kind==='meeting')?true:!hp, autoGainControl:true, channelCount:1, sampleRate:48000 },
+    audio:{ deviceId:$('micSel').value?{exact:$('micSel').value}:undefined, echoCancellation:(S.kind==='meeting')?true:!hp, noiseSuppression:true, autoGainControl:true, channelCount:1, sampleRate:48000 },
     video: cam==='none' ? false : { deviceId:cam?{exact:cam}:undefined, width:{ideal:1280}, height:{ideal:720}, frameRate:{ideal:30} }
   };
   try{ S.raw=await navigator.mediaDevices.getUserMedia(constraints); }
@@ -609,7 +645,11 @@ $('leaveBtn').onclick=async()=>{
   while(!done()){ $('leftMsg').textContent=`Deine Aufnahme wird noch hochgeladen (${Up.queue.length} Teile offen) – bitte dieses Fenster offen lassen.`; await new Promise(r=>setTimeout(r,1000)); }
   sendStatus();                                                   // Host sieht: Warteschlange 0
   let sumTxt=''; if(sumOn() && S.fid && (S.seg||0)>0){ const sent = S.sumSeg===S.seg || await requestSummary(true); sumTxt = sent ? ' Die Zusammenfassung mit Aufgaben kommt in 2–5 Minuten per Mail und liegt dann als Google Doc im Ordner.' : ' Die Zusammenfassung konnte nicht angefordert werden – beim Wieder-Betreten auf „📝 Zusammenfassung erstellen“ tippen.'; }
-  $('leftMsg').textContent='✓ Alles hochgeladen.'+sumTxt+' Du kannst dieses Fenster jetzt schließen.'; $('leftMsg').className='ok';
+  let folTxt=''; const fc=$('folgeCard');
+  if(fc && folgeOn() && S.fid && (S.seg||0)>0){ $('leftMsg').after(fc); fc.classList.remove('hidden');
+    if(!(S.folge && S.folge.fid===S.fid && S.folge.seg===S.seg)) await requestFolge({video:false,dl:true,mail:true}); else renderFolgeState();
+    folTxt=' Deine fertige Folge wird gebaut (unten kannst du zusätzlich ein Video bestellen).'; }
+  $('leftMsg').textContent='✓ Alles hochgeladen.'+sumTxt+folTxt+(folTxt?'':' Du kannst dieses Fenster jetzt schließen.'); $('leftMsg').className='ok';
   setTimeout(()=>{ try{ S.peer?.destroy(); }catch(e){} },1500);
 };
 $('rejoinBtn').onclick=()=>location.reload();

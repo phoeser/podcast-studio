@@ -55,6 +55,11 @@
   #countdown{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:160px;font-weight:800;background:rgba(0,0,0,.55);z-index:9}
   .hidden{display:none!important}
   #consent{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;z-index:10;padding:20px}
+  .folge{margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#12151b;text-align:left}
+  .optrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.optrow b{min-width:44px}
+  label.chip{display:inline-flex;gap:6px;align-items:center;margin:4px 0;padding:7px 12px;border:1px solid var(--line);border-radius:20px;color:var(--text);cursor:pointer;font-size:14px}
+  label.chip:has(input:checked){border-color:var(--acc);background:#10271f}
+  a.dl{display:inline-block;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:#232835;color:var(--text);text-decoration:none;font-size:14px}
   #leftScreen{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:8;padding:20px}
   #log{font-size:13px;color:var(--muted);max-height:120px;overflow:auto;white-space:pre-wrap}
 </style>
@@ -134,6 +139,19 @@
           <button id="sumBtn" class="hidden">📝 Zusammenfassung erstellen</button>
           <button id="markBtn" disabled>⚑ Marker (M)</button>
         </div>
+        <div id="folgeCard" class="folge hidden">
+          <h3 style="margin:0 0 8px">🎧 Deine fertige Folge</h3>
+          <div class="optrow"><b>Was?</b>
+            <label class="chip"><input type="radio" name="fkind" value="0" checked> 🎧 Nur Ton</label>
+            <label class="chip"><input type="radio" name="fkind" value="1"> 🎬 Ton + Video</label></div>
+          <p class="hint" id="fkindHint" style="margin:2px 0 8px">MP3 für Spotify &amp; Co. – plus jede Stimme als eigene, gesäuberte Spur zum Weiterschneiden.</p>
+          <div class="optrow"><b>Wie?</b>
+            <label class="chip"><input type="checkbox" id="fDl" checked> ⬇️ Hier herunterladen</label>
+            <label class="chip"><input type="checkbox" id="fMail" checked> ✉️ Per E-Mail</label></div>
+          <div class="row" style="margin-top:10px"><button class="primary" id="folgeBtn">Folge erstellen</button></div>
+          <div id="folgeStatus" class="hint" style="margin-top:8px"></div>
+          <div id="folgeFiles" class="row" style="margin-top:6px"></div>
+        </div>
       </div>
     </div>
 
@@ -186,6 +204,6 @@
 </div>
 
 <script>window.STUDIO_CFG={brand:'bk'};</script>
-<script src="studio.js?v=20261210a"></script>
+<script src="studio.js?v=20261210b"></script>
 </body>
 </html>
