@@ -1,0 +1,24 @@
+name: Folge bauen
+on:
+  repository_dispatch:
+    types: [folge]
+concurrency:
+  group: folge-${{ github.event.client_payload.fid }}
+  cancel-in-progress: false
+jobs:
+  folge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Schlüssel verbergen
+        run: echo "::add-mask::${{ github.event.client_payload.token }}"
+      - name: ffmpeg installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && ffmpeg -version | head -1
+      - name: Folge bauen und hochladen
+        env:
+          FID: ${{ github.event.client_payload.fid }}
+          TOKEN: ${{ github.event.client_payload.token }}
+          VIDEO: ${{ github.event.client_payload.video }}
+          MAIL: ${{ github.event.client_payload.mail }}
+        run: python3 tools/folge.py
