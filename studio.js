@@ -111,11 +111,14 @@ class Track {
       this.parts.push(e.data); this.size+=e.data.size;
       const tooOld = this.kind==='audio' && Date.now()-this.lastFlush > AUDIO_CHUNK_SEC*1000;
       if(this.size>=CHUNK_MAX*0.85 || tooOld) this.flush(); };
-    r.done=new Promise(res=>r.onstop=()=>{ if(this.rotating) this.emit(buf.parts,r.mimeType); else this.flush(); res(); });
+    r.buf=buf; r.done=new Promise(res=>{ r._res=res; r.onstop=()=>this.finish(r); });
     return r; }
-  rotate(){ const old=this.rec; this.lastFlush=Date.now(); this.rec=this.mk(); try{ this.rec.start(1000); }catch(e){} this.pending.push(old.done); try{ old.stop(); }catch(e){} }
+  finish(r){ if(r._fin) return; r._fin=true; if(this.rotating) this.emit(r.buf.parts,r.mimeType); else this.flush(); r._res(); }
+  // Safari beendet manchmal nie (z. B. nach Mikro-Neustart) – dann nach 5 s selbst abschließen
+  waitDone(r){ return Promise.race([r.done, new Promise(res=>setTimeout(()=>{ this.finish(r); res(); },5000))]); }
+  rotate(){ const old=this.rec; this.lastFlush=Date.now(); this.rec=this.mk(); try{ this.rec.start(1000); }catch(e){} this.pending.push(this.waitDone(old)); try{ old.stop(); }catch(e){ this.finish(old); } }
   start(){ this.startAt=Date.now(); this.lastFlush=Date.now(); this.rec.start(1000); }
-  stop(){ this.stopping=true; if(this.rec.state!=='inactive') this.rec.stop(); return Promise.all([...this.pending, this.rec.done]); }
+  stop(){ this.stopping=true; const r=this.rec; try{ if(r.state!=='inactive') r.stop(); else this.finish(r); }catch(e){ this.finish(r); } return Promise.all([...this.pending, this.waitDone(r)]); }
   flush(){ if(!this.parts.length) return; const parts=this.parts; this.parts=[]; this.size=0; this.lastFlush=Date.now(); this.emit(parts,this.rec.mimeType); }
   emit(parts,type){ if(!parts.length) return; const blob=new Blob(parts,{type});
     const name=`${S.session}__${S.who}__${this.kind}__${pad(++this.idx)}.${this.ext}`;
@@ -135,7 +138,7 @@ function showSess(){ showSumBtn(); const el=$('sessInfo'); if(!el) return; if(!S
 if(S.kind==='meeting'){ const _ms=document.getElementById('modeSel'); if(_ms) _ms.value='meeting'; applyKind(); }
 
 /* ================= Meeting-Zusammenfassung (Gemini → Google Doc + Mail) ================= */
-function sumOn(){ return isHost && S.kind==='meeting' && !!CFG.summaryUrl; }
+function sumOn(){ return isHost && !!CFG.summaryUrl; }
 function showSumBtn(){ const b=$('sumBtn'); if(!b) return; const show=sumOn() && !!S.session && !!S.fid && !S.recording && (S.seg||0)>0;
   b.classList.toggle('hidden',!show); if(show && !S.sumBusy){ b.disabled=false; b.textContent=(S.sumSeg===S.seg)?'📝 Zusammenfassung neu erstellen':'📝 Zusammenfassung erstellen'; } }
 async function requestSummary(auto){
@@ -312,7 +315,7 @@ async function getStream(){
   const hp=$('headphones').checked;
   const cam=$('camSel').value;
   const constraints={
-    audio:{ deviceId:$('micSel').value?{exact:$('micSel').value}:undefined, echoCancellation:(S.kind==='meeting')?true:!hp, noiseSuppression:(S.kind==='meeting')?true:!hp, autoGainControl:(S.kind==='meeting'), channelCount:1, sampleRate:48000 },
+    audio:{ deviceId:$('micSel').value?{exact:$('micSel').value}:undefined, echoCancellation:(S.kind==='meeting')?true:!hp, noiseSuppression:(S.kind==='meeting')?true:!hp, autoGainControl:true, channelCount:1, sampleRate:48000 },
     video: cam==='none' ? false : { deviceId:cam?{exact:cam}:undefined, width:{ideal:1280}, height:{ideal:720}, frameRate:{ideal:30} }
   };
   try{ S.raw=await navigator.mediaDevices.getUserMedia(constraints); }
@@ -320,6 +323,7 @@ async function getStream(){
   const vt=S.raw.getVideoTracks()[0];
   S.stream = (vt && !MOBILE) ? new MediaStream([...S.raw.getAudioTracks(), videoTrackFor(vt)]) : S.raw;   // am Handy Kamera direkt (stabiler)
   $('previewVid').srcObject=S.stream;
+  const selfV=document.querySelector(`[data-peer="${myId}"] video`); if(selfV){ selfV.srcObject=S.stream; selfV.play?.().catch(()=>{}); }
   watchMic();
   ac ||= new AudioContext();
   selfAnalyser=meterFor(S.stream,$('selfMeter'));
@@ -443,13 +447,14 @@ function addTile(id,name,stream,self){
   div.append(v,n,m); $('tiles').appendChild(div);
   if(ac) try{ meterFor(stream,mi); }catch(e){}
   if(!stream.getVideoTracks().length) v.style.background='#1c2030';
-  if(!self) v.play().catch(()=>$('soundBtn').classList.remove('hidden'));
+  if(self) v.play().catch(()=>{}); else v.play().catch(()=>$('soundBtn').classList.remove('hidden'));
   if(!self && ac && !String(id).startsWith('screen-')) mixAdd(id,stream);
 }
 function removeTile(id){ mixDel(id); document.querySelector(`[data-peer="${id}"]`)?.remove(); }
 
 /* ================= Aufnahme steuern ================= */
 $('recBtn').onclick=async()=>{
+  if(S.stoppingRec) return;
   if(!S.recording){
     if(Object.keys(S.conns).length===0 && !confirm('Noch kein Gast verbunden. Trotzdem starten?')) return;
     const cont=!!S.session; const d=new Date();
@@ -498,8 +503,10 @@ function startRec(session,t0,withCountdown,fid){
   log('Aufnahme läuft – Session '+session); plog((cont?'Aufnahme fortgesetzt: ':'Aufnahme gestartet: ')+session); saveSess(); showSess();
 }
 async function stopRec(){
-  if(!S.recording) return; S.recording=false;
-  await Promise.all(S.tracks.map(t=>t.stop()));
+  if(!S.recording) return; S.recording=false; S.stoppingRec=true;
+  $('recBtn').disabled=true; $('recBtn').textContent='⏳ Aufnahme wird beendet …';
+  try{ await Promise.all(S.tracks.map(t=>t.stop())); }catch(e){}
+  S.stoppingRec=false; $('recBtn').disabled=false;
   S.idx ||= {}; S.tracks.forEach(t=>{ S.idx[t.kind]=t.idx; });
   clearInterval(S.timer); S.wake?.release?.();
   $('recBtn').textContent=(S.kind==='meeting')?'● Aufzeichnung fortsetzen':'● Aufnahme fortsetzen'; $('markBtn').disabled=true; if(isHost) $('newRecBtn').classList.remove('hidden');
