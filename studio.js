@@ -719,9 +719,10 @@ setInterval(()=>{ if(!selfAnalyser||S.left||!ac||ac.state!=='running'||$('studio
   const b=new Float32Array(selfAnalyser.fftSize); selfAnalyser.getFloatTimeDomainData(b); let p=0; for(const v of b) p=Math.max(p,Math.abs(v));
   if(p>0.002){ quietSince=0; if(quietWarned){ quietWarned=false; notice(''); } return; }
   if(!quietSince){ quietSince=Date.now(); return; }
-  if(Date.now()-quietSince>10000 && !quietWarned){ quietWarned=true;
-    if(micDead() && !S.recording) reviveMic('kein Ton vom Mikrofon');
-    else notice('Von deinem Mikrofon kommt gerade kein Ton an. Ist es stummgeschaltet? Sonst tippe auf „🎤 Mikro neu verbinden“.'); } },2000);
+  // Stille allein ist normal (Zuhören + Rauschunterdrückung) – warnen nur, wenn das Mikro wirklich ausgefallen ist
+  if(Date.now()-quietSince>10000 && !quietWarned && micDead()){ quietWarned=true;
+    if(!S.recording) reviveMic('kein Ton vom Mikrofon');
+    else notice('Dein Mikrofon ist gerade ausgefallen. Bitte tippe auf „🎤 Mikro neu verbinden“.'); } },2000);
 
 // ---- Als App installieren (PC: Chrome/Edge, iPhone: Safari) ----
 (function(){
