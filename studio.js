@@ -53,7 +53,7 @@ if(isHost){ $('invitePre').classList.remove('hidden'); refreshInvite();
   $('modeSel').addEventListener('change',refreshInvite);
   $('preCopy').onclick=()=>{ navigator.clipboard.writeText($('preLink').value).then(()=>{ $('preCopy').textContent='Kopiert ✓'; setTimeout(()=>$('preCopy').textContent='Kopieren',1500); }); };
   $('preMail').onclick=mailInvite;
-  $('preNew').onclick=()=>{ if(!confirm('Neuen Raum anlegen? Der bisherige Einladungslink funktioniert dann nicht mehr.')) return; ROOM=Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} myId='bkps-'+ROOM+'-'+Math.random().toString(36).slice(2,7); ANCHOR='bkps-'+ROOM+'-anchor'; ownRoom(ROOM); $('roleLabel').textContent='Host · '+($('modeSel')?.value==='meeting'?'Meeting ':'Session ')+ROOM; refreshInvite(); };
+  $('preNew').onclick=()=>{ if(!confirm('Neuen Raum anlegen? Der bisherige Einladungslink funktioniert dann nicht mehr.')) return; ROOM=Math.random().toString(36).slice(2,8); try{ localStorage.setItem('ps-active-room',ROOM); }catch(e){} resetSess(); myId='bkps-'+ROOM+'-'+Math.random().toString(36).slice(2,7); ANCHOR='bkps-'+ROOM+'-anchor'; ownRoom(ROOM); $('roleLabel').textContent='Host · '+($('modeSel')?.value==='meeting'?'Meeting ':'Session ')+ROOM; refreshInvite(); };
 }
 try{ const n=localStorage.getItem('ps-name'); if(n) $('nameIn').value=n; }catch(e){}
 
@@ -131,10 +131,12 @@ if(params.get('m')==='meeting' || CFG.forceMeeting) S.kind='meeting';
 S.plog=[]; S.fid='';
 function plog(t){ const d=new Date(); S.plog.push(d.toLocaleDateString('de-DE')+' '+d.toLocaleTimeString('de-DE')+'  '+t); }
 function saveSess(){ try{ localStorage.setItem('ps-sess-'+ROOM, JSON.stringify({session:S.session,t0:S.t0,fid:S.fid,idx:S.idx,seg:S.seg,sumSeg:S.sumSeg||0,folge:S.folge||null,used:S.usedSessions,plog:S.plog.slice(-300),ts:Date.now()})); }catch(e){} }
-function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<12*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,sumSeg:o.sumSeg||0,folge:o.folge||null,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
+function loadSess(){ try{ const o=JSON.parse(localStorage.getItem('ps-sess-'+ROOM)||'null'); if(o && o.session && Date.now()-o.ts<6*3600e3){ Object.assign(S,{session:o.session,t0:o.t0,fid:o.fid||'',idx:o.idx||{},seg:o.seg||0,sumSeg:o.sumSeg||0,folge:o.folge||null,usedSessions:o.used||[],plog:o.plog||[]}); return o; } }catch(e){} return null; }
 loadSess();
 function showSess(){ showSumBtn(); showFolge(); const el=$('sessInfo'); if(!el) return; if(!S.session){ el.textContent=''; return; }
-  el.innerHTML='Aufnahme: <b>'+S.session.replace(/_/g,' ')+'</b>'+(isHost&&S.fid?' · <a href="https://drive.google.com/drive/folders/'+S.fid+'" target="_blank" rel="noopener">Ordner in Drive</a>':''); }
+  const nm=S.session.replace(/^(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)_/,'$3.$2. $4:$5 · ').replace(/_/g,' ');
+  el.innerHTML=(S.recording?'🔴 Aufnahme: ':'Aktuelle Folge: ')+'<b>'+nm+'</b>'+(S.seg>1?' · '+S.seg+' Abschnitte':'')+(isHost&&S.fid?' · <a href="https://drive.google.com/drive/folders/'+S.fid+'" target="_blank" rel="noopener" style="color:var(--acc)">Ordner in Drive</a>':'')
+    +(isHost&&!S.recording&&S.seg>0?'<br>„● Aufnahme fortsetzen“ hängt an diese Folge an – „＋ Neue Aufnahme“ beginnt eine neue.':''); }
 if(S.kind==='meeting'){ const _ms=document.getElementById('modeSel'); if(_ms) _ms.value='meeting'; applyKind(); }
 
 /* ================= Meeting-Zusammenfassung (Gemini → Google Doc + Mail) ================= */
@@ -710,7 +712,8 @@ document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=
   setTimeout(()=>{ if(S.raw && micDead()) reviveMic('nach App-Wechsel'); },800); });
 $('soundBtn').onclick=()=>{ ac?.resume?.(); document.querySelectorAll('#tiles video').forEach(v=>{ if(!v.muted) v.play().catch(()=>{}); }); $('soundBtn').classList.add('hidden'); };
 $('micBtn').onclick=()=>reviveMic('von Hand');
-$('newRecBtn').onclick=()=>{ if(S.recording) return; S.session=''; S.fid=''; S.seg=0; S.idx={}; S.plog=[]; S.markers=[]; $('markers').innerHTML=''; $('newRecBtn').classList.add('hidden'); $('recBtn').click(); };
+function resetSess(){ S.session=''; S.fid=''; S.t0=0; S.seg=0; S.idx={}; S.plog=[]; S.markers=[]; S.sumSeg=0; S.folge=null; const mk=document.getElementById('markers'); if(mk) mk.innerHTML=''; }
+$('newRecBtn').onclick=()=>{ if(S.recording) return; resetSess(); $('newRecBtn').classList.add('hidden'); applyKind(); showSess(); $('recBtn').click(); };
 // Wächter: kommt vom eigenen Mikro gar nichts an?
 setInterval(()=>{ if(!selfAnalyser||S.left||!ac||ac.state!=='running'||$('studio').classList.contains('hidden')) return;
   const b=new Float32Array(selfAnalyser.fftSize); selfAnalyser.getFloatTimeDomainData(b); let p=0; for(const v of b) p=Math.max(p,Math.abs(v));

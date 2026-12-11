@@ -52,6 +52,10 @@ def upload(path, name, mime):
     print(f'↑ {name} ({size/1e6:.1f} MB)', flush=True)
 
 
+def slug(x):
+    return re.sub(r'[^A-Za-z0-9-]+', '_', x)
+
+
 def label(who):
     return re.sub(r'-[a-z0-9]{3}$', '', who).capitalize()
 
@@ -67,11 +71,11 @@ def main():
     for ln in lines[1:]:
         p = ln.split('|')
         if len(p) >= 4 and p[0] == 'D':
-            files.append({'id': p[1], 'name': p[2], 'size': int(p[3] or 0)})
+            files.append({'id': p[1], 'name': p[2], 'size': int(p[3] or 0), 'created': p[5] if len(p) > 5 else ''})
     print('Sitzung:', session, '·', len(files), 'Dateien')
 
     # --- Meta: Startzeiten je Spur und Abschnitt
-    starts = defaultdict(list)            # (who, kind) -> [offsetMs, …] in Aufnahme-Reihenfolge
+    starts = defaultdict(list)            # (who, kind) -> [offsetMs, …] in Aufnahme-Reihenfolge (who = Kennung pro Besuch)
     metas = []
     for f in files:
         m = META.match(f['name'])
@@ -91,7 +95,7 @@ def main():
     for f in files:
         m = PART.match(f['name'])
         if m and f['size'] > 100:
-            parts[(m['who'], m['kind'])].append((int(m['n']), f))
+            parts[(m['who'], m['kind'])].append(((f['created'], int(m['n'])), f))
     pieces = {}                           # (who, kind) -> [(offset_s, path)]
     for key, lst in parts.items():
         if key[1] == 'video' and not VIDEO and any(k == (key[0], 'audio') for k in parts):
@@ -108,14 +112,44 @@ def main():
                 out.write(data)
         offs = starts.get(key, [])
         placed, t = [], 0.0
+        # Fehlen Zeitangaben (z. B. abgebrochener Abschnitt), gelten die vorhandenen für die letzten Stücke
+        skip = len(groups) - len(offs) if 0 < len(offs) <= len(groups) else None
         for k, g in enumerate(groups):
             d = dur_decoded(g, key[1])
-            o = offs[k] / 1000 if len(offs) == len(groups) else t
+            o = offs[k - skip] / 1000 if skip is not None and k >= skip else t
+            if skip is not None and k >= skip and o < t - 0.5:
+                o = t                      # nie überlappen lassen
             placed.append((o, g, d))
             t = o + d
         pieces[key] = placed
         print(key, [(round(o, 1), round(d, 1)) for o, g, d in placed])
 
+    # Pausen zwischen Aufnahme-Abschnitten (z. B. Fortsetzung Stunden später) auf 1 s verkürzen
+    iv = sorted((o, o + d) for (w, k), v in pieces.items() for o, g, d in v if k == 'audio' or (w, 'audio') not in pieces)
+    blocks = []
+    for a, b in iv:
+        if blocks and a <= blocks[-1][1] + 5:
+            blocks[-1][1] = max(blocks[-1][1], b)
+        else:
+            blocks.append([a, b])
+    pos, newstart = 0.0, []
+    for a, b in blocks:
+        newstart.append(pos); pos += (b - a) + 1.0
+    def shift(o):
+        for (a, b), ns in zip(blocks, newstart):
+            if o <= b + 5:
+                return max(0.0, o - a + ns)
+        return o
+    for key in pieces:
+        pieces[key] = [(shift(o), g, d) for o, g, d in pieces[key]]
+    if len(blocks) > 1:
+        print('Abschnitte:', [(round(a), round(b)) for a, b in blocks], '→ Pausen auf 1 s verkürzt')
+
+    # Gleiche Person mit mehreren Besuchs-Kennungen (Gast lädt neu) zu einer Stimme zusammenführen
+    merged = defaultdict(list)
+    for (w, k), v in pieces.items():
+        merged[(label(w), k)].extend(v)
+    pieces = {k: sorted(v, key=lambda x: x[0]) for k, v in merged.items()}
     speakers = sorted({w for (w, k) in pieces if k == 'audio'} | {w for (w, k) in pieces if k == 'video' and (w, 'audio') not in pieces})
     if not speakers:
         sys.exit('Keine Sprachspuren gefunden')
@@ -133,7 +167,7 @@ def main():
     clean = []
     for w in speakers:
         src = pieces.get((w, 'audio')) or pieces[(w, 'video')]
-        raw = f'raw_{w}.wav'
+        raw = f'raw_{slug(w)}.wav'
         args, chains = [], []
         for i, (o, g, d) in enumerate(src):
             args += ['-fflags', '+genpts', '-i', g]
@@ -141,7 +175,7 @@ def main():
         mix = ''.join(f'[a{i}]' for i in range(len(src)))
         fc = ';'.join(chains) + f';{mix}amix=inputs={len(src)}:normalize=0,apad,atrim=0:{total:.3f}[out]'
         run('ffmpeg', '-v', 'error', '-y', *args, '-filter_complex', fc, '-map', '[out]', '-ar', '48000', raw)
-        out = f'clean_{w}.wav'
+        out = f'clean_{slug(w)}.wav'
         chain = (f'highpass=f=75,{denoise},dynaudnorm=f=250:g=15:m=20:p=0.9,'
                  'acompressor=threshold=-22dB:ratio=3:attack=8:release=150:makeup=2,'
                  'loudnorm=I=-19:TP=-2:LRA=8,aresample=48000')
@@ -151,7 +185,7 @@ def main():
     # --- Ergebnisse
     results = []
     for w, out in clean:
-        fl = f'{session}__SPUR_{label(w)}.flac'
+        fl = f'{session}__SPUR_{w}.flac'
         run('ffmpeg', '-v', 'error', '-y', '-i', out, '-af', f'apad,atrim=0:{total:.3f}', '-c:a', 'flac', fl)
         results.append((fl, 'audio/flac'))
     mp3 = f'{session}__FOLGE.mp3'
@@ -160,7 +194,7 @@ def main():
     run('ffmpeg', '-v', 'error', '-y', *ins, '-filter_complex',
         f'{mixin}amix=inputs={len(clean)}:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[a]', '-map', '[a]',
         '-ar', '44100', '-ac', '2', '-c:a', 'libmp3lame', '-b:a', '192k',
-        '-metadata', f'title={session}', '-metadata', 'artist=' + ' & '.join(label(w) for w in speakers), mp3)
+        '-metadata', f'title={session}', '-metadata', 'artist=' + ' & '.join(w for w in speakers), mp3)
     results.insert(0, (mp3, 'audio/mpeg'))
 
     if VIDEO:
@@ -195,7 +229,7 @@ def main():
     if os.environ.get('MAIL', '1') in ('0', 'false', 'nein'):
         print('Fertig (ohne Mail).'); return
     post({'action': 'done', 'title': session,
-          'html': f'Länge: {int(total//60)}:{int(total%60):02d} Min. · Stimmen: {", ".join(label(w) for w in speakers)}<ul>{li}</ul>'
+          'html': f'Länge: {int(total//60)}:{int(total%60):02d} Min. · Stimmen: {", ".join(w for w in speakers)}<ul>{li}</ul>'
                   'Die FLAC-Spuren sind gesäubert und synchron – einfach zusammen in Audacity/Descript ziehen und weiterschneiden.'})
     print('Fertig.')
     shutil.rmtree(work, ignore_errors=True)

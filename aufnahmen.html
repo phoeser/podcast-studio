@@ -77,41 +77,46 @@ function parseName(g){
   const m=g.name.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(?:_(Podcast|Meeting)_?(.*))?/);
   const when=m?`${m[3]}.${m[2]}.${m[1]}, ${m[4]}:${m[5]} Uhr`:g.name;
   let people=m&&m[7]?m[7].replace(/-\d+$/,'').split('-').filter(Boolean).join(', '):'';
-  if(!people){ const w=new Set(g.files.map(f=>f.name.split('__')[1]).filter(x=>x&&!/^(protokoll|mix)$/.test(x)&&!x.startsWith('Zusammenfassung'))); people=[...w].map(x=>x.replace(/-[a-z0-9]{3}$/,'')).join(', '); }
+  if(!people){ const w=new Set(g.files.map(f=>f.name.split('__')[1]).filter(x=>x&&!/^(protokoll|mix)$/.test(x)&&!x.startsWith('Zusammenfassung'))); people=[...new Set([...w].map(x=>x.replace(/-[a-z0-9]{3}$/,'')).map(x=>x.charAt(0).toUpperCase()+x.slice(1)))].join(', '); }
   return {when,people};
 }
 const view=id=>'https://drive.google.com/file/d/'+id+'/view';
 const dl=id=>'https://drive.google.com/uc?export=download&id='+id;
 function card(g,i){
   const {when,people}=parseName(g);
-  const mix=g.files.filter(f=>f.name.includes('__mix__')).sort((a,b)=>a.name.localeCompare(b.name));
+    const mix=g.files.filter(f=>f.name.includes('__mix__') && f.size>10000).sort((a,b)=>a.name.localeCompare(b.name));
   const aud=g.files.filter(f=>f.name.includes('__audio__'));
   const vid=g.files.filter(f=>f.name.includes('__video__'));
   const sum=g.files.find(f=>f.mime==='application/vnd.google-apps.document' && f.name.startsWith('Zusammenfassung'));
-  const prot=g.files.filter(f=>f.name.includes('__protokoll__'));
-  const folge=g.files.filter(f=>/__FOLGE(_video)?\.(mp3|mp4)$|__SPUR_.+\.flac$/.test(f.name));
-  const lastOf=re=>{ const l=g.files.filter(f=>re.test(f.name)); return l[l.length-1]; };
-  const fMp3=lastOf(/__FOLGE\.mp3$|__FOLGE_fertig\.mp3$/), fVid=lastOf(/__FOLGE_video\.mp4$/);
-  const spuren=[...new Map(g.files.filter(f=>/__SPUR_.+\.flac$/.test(f.name)).map(f=>[f.name,f])).values()];
+  const prot=g.files.filter(f=>f.name.includes('__protokoll__')).sort((a,b)=>b.name.localeCompare(a.name));
+  const first=re=>g.files.find(f=>re.test(f.name));     // = neueste Version
+  const fMp3=first(/__FOLGE\.mp3$/)||first(/__FOLGE_fertig\.mp3$/), fVid=first(/__FOLGE_video\.mp4$/);
+  const spuren=[]; g.files.forEach(f=>{ if(/__SPUR_.+\.flac$/.test(f.name) && !spuren.some(x=>x.name===f.name)) spuren.push(f); });
   const folder=g.fid?'https://drive.google.com/drive/folders/'+g.fid:'';
-  const play=mix.length?mix:aud;
-  const btns=[];
-  if(fMp3) btns.push(`<a class="btn primary" target="_blank" rel="noopener" href="${dl(fMp3.id)}">⬇ Fertige Folge (MP3)</a>`);
-  if(fVid) btns.push(`<a class="btn" target="_blank" rel="noopener" href="${dl(fVid.id)}">⬇ Video</a>`);
-  spuren.forEach(f=>btns.push(`<a class="btn" target="_blank" rel="noopener" href="${dl(f.id)}">✂️ Spur ${esc(f.name.match(/__SPUR_(.+)\.flac$/)[1])}</a>`));
-  if(play.length) btns.push(`<button onclick="toggle(${i})">▶ Anhören${mix.length?'':' (Einzelspuren)'}</button>`);
-  if(sum) btns.push(`<a class="btn" target="_blank" rel="noopener" href="https://docs.google.com/document/d/${sum.id}">📝 Zusammenfassung</a>`);
-  if(prot.length) btns.push(`<a class="btn" target="_blank" rel="noopener" href="${view(prot[prot.length-1].id)}">📄 Protokoll</a>`);
-  if(g.fid){ btns.push(`<button onclick="folge('${g.fid}',0,this)">🎧 ${fMp3?'Folge neu bauen':'Folge erstellen'}</button>`); btns.push(`<button onclick="folge('${g.fid}',1,this)">🎬 ${fVid?'Video neu bauen':'Folge + Video'}</button>`); }
-  if(folder){ btns.push(`<a class="btn" target="_blank" rel="noopener" href="${folder}">📂 Ordner</a>`); btns.push(`<button onclick="copy('${folder}',this)">🔗 Link kopieren</button>`); }
-  const parts=play.map((f,n)=>{ const lbl=mix.length?(play.length>1?`Gesamtaufnahme – Teil ${n+1}`:'Gesamtaufnahme'):'Spur '+esc(f.name.split('__')[1]);
+  const play=fMp3?[fMp3]:(mix.length?mix:aud);
+  const A=(href,txt,cls='')=>`<a class="btn ${cls}" target="_blank" rel="noopener" href="${href}">${txt}</a>`;
+  const main=[], edit=[], more=[];
+  if(fMp3) main.push(A(dl(fMp3.id),'⬇ Fertige Folge (MP3)','primary'));
+  else if(g.fid) main.push(`<button class="primary" onclick="folge('${g.fid}',0,this)">🎧 Fertige Folge erstellen</button>`);
+  if(play.length) main.push(`<button onclick="toggle(${i})">▶ Anhören</button>`);
+  if(sum) main.push(A('https://docs.google.com/document/d/'+sum.id,'📝 Zusammenfassung'));
+  spuren.forEach(f=>edit.push(A(dl(f.id),'✂️ Spur '+esc(f.name.match(/__SPUR_(.+)\.flac$/)[1]))));
+  if(fVid) edit.push(A(dl(fVid.id),'🎬 Video'));
+  else if(g.fid && fMp3) edit.push(`<button onclick="folge('${g.fid}',1,this)">🎬 Video dazu bauen</button>`);
+  if(prot.length) more.push(A(view(prot[0].id),'📄 Protokoll'));
+  if(folder){ more.push(A(folder,'📂 Ordner in Drive')); more.push(`<button onclick="copy('${folder}',this)">🔗 Ordner-Link kopieren</button>`); }
+  if(g.fid && fMp3){ more.push(`<button onclick="folge('${g.fid}',0,this)">🔄 Folge neu bauen</button>`); if(fVid) more.push(`<button onclick="folge('${g.fid}',1,this)">🔄 Video neu bauen</button>`); }
+  const parts=play.map((f,n)=>{ const lbl=fMp3?'Fertige Folge':mix.length?(play.length>1?`Gesamtaufnahme – Teil ${n+1}`:'Gesamtaufnahme (Rohfassung)'):'Spur '+esc(f.name.split('__')[1]);
     return `<div style="margin-top:10px"><div class="row"><b style="font-size:14px">${lbl}</b><span class="muted">${(f.size/1048576).toFixed(1)} MB</span>
-      <a class="btn" target="_blank" rel="noopener" href="${view(f.id)}">In Drive öffnen</a><a class="btn" href="${dl(f.id)}">⬇ Laden</a></div>
+      ${A(view(f.id),'In Drive öffnen')}</div>
       <iframe loading="lazy" data-src="https://drive.google.com/file/d/${f.id}/preview" allow="autoplay"></iframe></div>`; }).join('');
+  const status=[fMp3?'🎧 Folge fertig':(mix.length||aud.length?'Rohaufnahme':''), vid.length?'mit Video':'', sum?'Zusammenfassung ✓':'', g.fid?'':'ältere Aufnahme ohne eigenen Ordner'].filter(Boolean).join(' · ');
   return `<div class="panel" data-kind="${g.kind}" data-text="${esc((g.name+' '+when+' '+people).toLowerCase())}">
     <div class="row"><span class="tag ${g.kind}">${g.kind==='meeting'?'Meeting':'Podcast'}</span><h3>${esc(when)}</h3></div>
-    <div class="muted" style="margin:4px 0 10px">${people?'👥 '+esc(people)+' · ':''}${fMp3?'🎧 fertige Folge ✓ · ':''}${mix.length?(mix.length>1?mix.length+' Teile Gesamtaufnahme':'Gesamtaufnahme'):'nur Einzelspuren'}${vid.length?' · mit Video':''}${sum?' · Zusammenfassung ✓':''}${g.fid?'':' · ältere Aufnahme ohne eigenen Ordner'}</div>
-    <div class="row">${btns.join('')||'<span class="muted">Noch keine Dateien (Upload läuft vielleicht noch).</span>'}</div>
+    <div class="muted" style="margin:4px 0 10px">${people?'👥 '+esc(people)+' · ':''}${status}</div>
+    <div class="row">${main.join('')||'<span class="muted">Noch keine Dateien (Upload läuft vielleicht noch).</span>'}</div>
+    ${edit.length?`<div class="row" style="margin-top:8px"><span class="muted" style="font-size:13px">Zum Bearbeiten:</span>${edit.join('')}</div>`:''}
+    ${more.length?`<details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:13px">Weitere Optionen</summary><div class="row" style="margin-top:8px">${more.join('')}</div></details>`:''}
     <div class="parts" id="p${i}">${parts}</div></div>`;
 }
 function render(){ const q=$('q').value.trim().toLowerCase();

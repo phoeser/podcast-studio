@@ -56,6 +56,24 @@
   #consent{position:fixed;inset:0;background:rgba(26,46,38,.72);display:flex;align-items:center;justify-content:center;z-index:10;padding:20px}
   #leftScreen{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:8;padding:20px}
   #log{font-size:13px;color:var(--muted);max-height:120px;overflow:auto;white-space:pre-wrap}
+
+  /* ---- Handy-Layout: nichts ragt über den Rand, Videos zuerst, große Bedienelemente ---- */
+  .grid2>*,.row>*{min-width:0}
+  #log{max-height:160px}
+  details.tech{margin-top:10px} details.tech summary{cursor:pointer;color:var(--muted);font-size:13px}
+  @media(max-width:700px){
+    header{flex-wrap:wrap;gap:4px 10px;padding:10px 14px}
+    header h1{font-size:16px} #timer{font-size:17px} header .sub{font-size:12px}
+    main{padding:12px} .panel{padding:14px;border-radius:12px}
+    #greenroom .grid2>div:last-child{order:-1}
+    #studio{display:flex;flex-direction:column}
+    #tiles{order:-2;margin-bottom:12px} #hostPanel{order:-1}
+    #hostPanel [style*="min-width:280px"]{min-width:0!important}
+    .linkbox{flex-wrap:wrap} .linkbox input{flex:1 1 100%;min-width:0}
+    #recBtn{flex:1 1 100%;padding:14px;font-size:17px}
+    table{display:block;overflow-x:auto;font-size:13px} td,th{padding:5px 6px;white-space:nowrap}
+    #soundBtn{left:16px!important;right:16px;transform:none!important;bottom:max(16px,env(safe-area-inset-bottom))!important}
+  }
 </style>
 </head>
 <body>
@@ -107,7 +125,7 @@
         <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:14px">
           <input type="checkbox" id="headphones" checked> Ich trage Kopfhörer (empfohlen – dann klingt die Aufnahme deutlich besser)
         </label>
-        <p class="hint">Tipp: ruhiger Raum, Mikro ca. eine Handbreit vom Mund, Benachrichtigungen aus. Bitte Chrome oder Edge am Computer verwenden.</p>
+        <p class="hint">Tipp: ruhiger Raum, Mikro ca. eine Handbreit vom Mund, Benachrichtigungen aus. Am Computer am besten Chrome oder Edge, am Handy Safari oder Chrome – und das Handy während des Gesprächs nicht sperren.</p>
         <div id="invitePre" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
           <label style="margin-top:0">Einladungslink – schon jetzt verschicken</label>
           <div class="linkbox"><input type="text" id="preLink" readonly><button id="preCopy">Kopieren</button></div>
@@ -167,7 +185,7 @@
         <h2>Marker</h2>
         <div class="row"><input type="text" id="markLabel" placeholder="Notiz zum Marker (optional), z. B. „Versprecher“ oder „Highlight“" style="flex:1"></div>
         <ul id="markers"></ul>
-        <div id="log"></div>
+        <details class="tech"><summary>Technik-Protokoll (für die Fehlersuche)</summary><div id="log"></div></details>
       </div>
     </div>
   </section>
@@ -191,6 +209,6 @@
 </div>
 
 <script>window.STUDIO_CFG={brand:'nicole',forceMeeting:true,meetingUpload:'https://hook.eu2.make.com/d1b9vju7bex1hfrvwkz48a39rzi25wrw',room:'Raum',art:'den',hostWord:'Gastgeberin',summaryUrl:'',folgeUrl:''};</script>
-<script src="studio.js?v=20261210b"></script>
+<script src="studio.js?v=20261211a"></script>
 </body>
 </html>
